@@ -1,6 +1,6 @@
 [package]
 name = "rhvoice-tts"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 license = "MIT"
 description = "YaJarvis TTS plugin: local RHVoice Russian voices (20 to choose from, only the selected one is downloaded)"

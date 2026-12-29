@@ -1,6 +1,6 @@
 # RHVoice TTS — плагин YaJarvis
 
-**Плагин сообщества [YaJarvis](https://github.com/newfpv/YaJarvis)** · Rust · v1.0.1
+**Плагин сообщества [YaJarvis](https://github.com/newfpv/YaJarvis)** · Rust · v1.0.2
 
 Локальная озвучка [RHVoice](https://github.com/RHVoice/RHVoice) для режима
 **«Свой пайплайн (STT → LLM → TTS)»**: синтез на самой колонке, без сети,
