@@ -81,3 +81,13 @@
 MIT, см. [LICENSE](LICENSE). Движок RHVoice — GPL-2.0 (helper в пакете
 плагина собран из официального RHVoice), данные голосов скачиваются
 с официальных репозиториев RHVoice и в репозиторий/ZIP не кладутся.
+
+## Станции на Android
+
+Для Яндекс Станции 1 на Android нужен отдельный пакет `jarvis-plugin-android-arm64.zip`: программа для Linux-станций на Android не подходит. Пакет собирается из готового `jarvis-plugin-arm64.zip`, нужен Android NDK r25 или новее:
+
+```sh
+sh scripts/android.sh путь/к/jarvis-plugin-arm64.zip
+```
+
+Релизный workflow добавляет этот пакет в релиз сам.

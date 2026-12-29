@@ -23,9 +23,11 @@ RHVOICE_REPO="https://github.com/RHVoice/RHVoice.git"
 case "$TARGET" in
   aarch64-unknown-linux-musl)     ZIG_TARGET="aarch64-linux-musl";     MCPU="" ;;
   armv7-unknown-linux-musleabihf) ZIG_TARGET="arm-linux-musleabihf";   MCPU="-mcpu=cortex_a7" ;;
+  aarch64-linux-android)          ZIG_TARGET="android";                MCPU="" ;;
   *) echo "unknown target: $TARGET" >&2; exit 2 ;;
 esac
 
+if [ "$ZIG_TARGET" != android ]; then
 ZIG="${ZIG:-$(command -v zig || true)}"
 if [ -z "$ZIG" ]; then
   for c in "$HOME"/workspace/toolchain/zig-*/zig; do
@@ -33,6 +35,7 @@ if [ -z "$ZIG" ]; then
   done
 fi
 [ -n "$ZIG" ] && [ -x "$ZIG" ] || { echo "zig not found (set ZIG=...)" >&2; exit 1; }
+fi
 
 SRC="${RHVOICE_SRC:-$ROOT/.cache/rhvoice}"
 if [ ! -d "$SRC/src/core" ]; then
@@ -50,6 +53,20 @@ fi
 
 BUILD="$(mktemp -d)"
 trap 'rm -rf "$BUILD"' EXIT
+# Станции на Android: вместо zig компилятор из NDK. Обёртка принимает те же
+# аргументы (`c++`/`cc -target ...`), поэтому остальной скрипт не меняется.
+if [ "$ZIG_TARGET" = android ]; then
+  NDK_BIN="$(echo "${ANDROID_NDK_HOME:?нужен Android NDK r25 или новее}"/toolchains/llvm/prebuilt/*/bin)"
+  ZIG="$BUILD/ndk-cc"
+  cat > "$ZIG" <<SH
+#!/bin/sh
+tool=clang
+[ "\$1" = c++ ] && tool=clang++
+shift 3
+exec "$NDK_BIN/aarch64-linux-android23-\$tool" "\$@"
+SH
+  chmod +x "$ZIG"
+fi
 # config.h генерируется CMake из config.h.in; пути внутри не используются,
 # когда data_path/config_path заданы явно (см. rhvoice-helper/main.cpp).
 cat > "$BUILD/config.h" <<'EOF'
