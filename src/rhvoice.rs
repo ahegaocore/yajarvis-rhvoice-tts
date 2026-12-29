@@ -73,6 +73,7 @@ pub struct RhVoice {
     /// Последняя неудача скачивания: не спамим и не ломаем разговор
     /// повторными попытками на каждой фразе.
     download_failed_at: Mutex<Option<Instant>>,
+    last_error: Mutex<Option<String>>,
 }
 
 struct Helper {
@@ -85,7 +86,7 @@ struct Helper {
 impl RhVoice {
     pub fn new(data_dir: PathBuf, voice: Voice, rate: f64) -> Self {
         RhVoice { data_dir, voice: Mutex::new(voice), rate: Mutex::new(rate),
-                   inner: Mutex::new(None), download_failed_at: Mutex::new(None) }
+                   inner: Mutex::new(None), download_failed_at: Mutex::new(None), last_error: Mutex::new(None) }
     }
 
     pub fn voice(&self) -> Voice { *self.voice.lock().unwrap() }
@@ -115,13 +116,18 @@ impl RhVoice {
         let voice = self.voice();
         if self.data_ready(voice) {
             format!("Голос «{}» на колонке, озвучка локальная.", voice.label)
+        } else if let Some(e) = self.last_error.lock().unwrap().clone() {
+            format!("Голос «{}» не скачан. Причина: {e}", voice.label)
         } else {
             format!("Голос «{}» ещё не скачан: скачается при первом синтезе или кнопкой «Проверить голос» (нужен интернет).", voice.label)
         }
     }
 
     /// Скачать данные языка и выбранного голоса (блокирующе).
-    pub fn ensure_data_blocking(&self) -> Result<(), String> {
+    pub fn ensure_data_blocking(&self) -> Result<(), String> { self.ensure_data(false) }
+    /// Кнопка «Проверить голос»: повтор сразу, без 10-минутного кулдауна.
+    pub fn ensure_data_force(&self) -> Result<(), String> { self.ensure_data(true) }
+    fn ensure_data(&self, force: bool) -> Result<(), String> {
         let voice = self.voice();
         if self.data_ready(voice) {
             self.prune_other_voices(voice);
@@ -130,9 +136,23 @@ impl RhVoice {
         {
             let failed = *self.download_failed_at.lock().unwrap();
             if let Some(at) = failed {
-                if at.elapsed() < Duration::from_secs(600) {
-                    return Err("RHVoice недоступен, повтор скачивания позже".into());
+                if !force && at.elapsed() < Duration::from_secs(600) {
+                    let reason = self.last_error.lock().unwrap().clone()
+                        .unwrap_or_else(|| "причина неизвестна".into());
+                    let mins = (600 - at.elapsed().as_secs()).div_ceil(60);
+                    return Err(format!("{reason} (повтор через ~{mins} мин или кнопкой «Проверить голос»)"));
                 }
+            }
+        }
+        // Язык ~5,5 МБ + голос: на Мини 2 места впритык, честно говорим заранее.
+        if let Some(free) = free_bytes(&self.data_dir) {
+            let need = 5_600_000 + voice_disk_bytes(voice);
+            if free < need {
+                let e = format!("не хватает места на колонке: свободно {} МБ, нужно ~{} МБ (язык + голос «{}»). Освободите место или выберите голос полегче (Даша ~2,1 МБ, Людмила ~2,6 МБ)",
+                    free / 1_000_000, need / 1_000_000, voice.label);
+                *self.download_failed_at.lock().unwrap() = Some(Instant::now());
+                *self.last_error.lock().unwrap() = Some(e.clone());
+                return Err(e);
             }
         }
         eprintln!("[rhvoice-tts] downloading voice {} data", voice.id);
@@ -144,16 +164,21 @@ impl RhVoice {
         match result {
             Ok(()) if self.data_ready(voice) => {
                 *self.download_failed_at.lock().unwrap() = None;
+                *self.last_error.lock().unwrap() = None;
                 self.prune_other_voices(voice);
                 eprintln!("[rhvoice-tts] voice {} data ready", voice.id);
                 Ok(())
             }
             Ok(()) => {
+                let e = "данные голоса RHVoice не скачались полностью".to_string();
                 *self.download_failed_at.lock().unwrap() = Some(Instant::now());
-                Err("данные голоса RHVoice не скачались полностью".into())
+                *self.last_error.lock().unwrap() = Some(e.clone());
+                Err(e)
             }
             Err(e) => {
+                eprintln!("[rhvoice-tts] download failed: {e}");
                 *self.download_failed_at.lock().unwrap() = Some(Instant::now());
+                *self.last_error.lock().unwrap() = Some(e.clone());
                 Err(e)
             }
         }
@@ -174,6 +199,16 @@ impl RhVoice {
     fn helper_path(&self) -> Result<PathBuf, String> {
         // Остальные файлы ZIP лежат в родительской директории data (0644):
         // копируем helper в data и ставим 0700.
+        // Сначала пробуем helper на месте (chmod 0700): копия стоит 2,5 МБ диска.
+        if let Some(src) = self.data_dir.parent().map(|p| p.join("rhvoice-tts-helper")).filter(|p| p.exists()) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o700)).is_ok() {
+                    return Ok(src);
+                }
+            }
+        }
         let dst = self.data_dir.join("rhvoice-tts-helper");
         if !dst.exists() {
             let src = self.data_dir.parent()
@@ -275,8 +310,70 @@ impl RhVoice {
     }
 }
 
+/// Размер голоса на колонке (24000), байты — из таблицы README, округлённо вверх.
+fn voice_disk_bytes(v: Voice) -> u64 {
+    match v.id {
+        "irina" => 11_000_000, "arina" => 7_200_000, "anna" => 5_400_000,
+        "elena" => 4_300_000, "tatiana" => 9_400_000, "victoria" => 6_900_000,
+        "lyudmila" => 2_700_000, "dasha" => 2_200_000, "aleksandr" => 6_200_000,
+        "aleksandr-hq" => 6_100_000, "artemiy" => 6_400_000, "evgeniy" => 9_000_000,
+        "mikhail" => 7_000_000, "pavel" => 8_400_000, "vitaliy" => 4_900_000,
+        "yuriy" => 11_000_000, "seva" => 4_800_000, "vsevolod" => 6_200_000,
+        "michal" => 4_100_000, _ => 3_400_000,
+    }
+}
+
+#[cfg(unix)]
+fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut st: libc_statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { statvfs(c.as_ptr(), &mut st) } != 0 { return None; }
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
+}
+#[cfg(not(unix))]
+fn free_bytes(_dir: &Path) -> Option<u64> { None }
+#[cfg(unix)]
+#[repr(C)]
+struct libc_statvfs { f_bsize: u64, f_frsize: u64, f_blocks: u64, f_bfree: u64, f_bavail: u64,
+    f_files: u64, f_ffree: u64, f_favail: u64, f_fsid: u64, f_flag: u64, f_namemax: u64,
+    f_spare: [i32; 6] }
+#[cfg(unix)]
+unsafe extern "C" { fn statvfs(path: *const std::ffi::c_char, buf: *mut libc_statvfs) -> i32; }
+
+fn system_root_certs() -> Option<ureq::tls::RootCerts> {
+    for path in [std::env::var("SSL_CERT_FILE").unwrap_or_default(),
+                 "/etc/ssl/certs/ca-certificates.crt".into(), "/etc/ssl/cert.pem".into()] {
+        if path.is_empty() { continue; }
+        if let Ok(pem) = std::fs::read(&path) {
+            let certs: Vec<ureq::tls::Certificate<'static>> = ureq::tls::parse_pem(&pem)
+                .filter_map(|item| match item {
+                    Ok(ureq::tls::PemItem::Certificate(cert)) => Some(cert.to_owned()),
+                    _ => None,
+                }).collect();
+            if !certs.is_empty() { return Some(ureq::tls::RootCerts::new_with_certs(&certs)); }
+        }
+    }
+    None
+}
+
 fn download_extract(url: &str, dst: &Path, keep: impl Fn(&str) -> bool) -> Result<(), String> {
-    let resp = ureq::get(url).call().map_err(|e| format!("скачивание {url}: {e}"))?;
+    let call = |roots: Option<ureq::tls::RootCerts>| {
+        let mut config = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(180)));
+        if let Some(roots) = roots {
+            config = config.tls_config(ureq::tls::TlsConfig::builder().root_certs(roots).build());
+        }
+        config.build().new_agent().get(url).call()
+    };
+    let resp = match call(None) {
+        Ok(r) => r,
+        Err(first) => match system_root_certs() {
+            Some(roots) => call(Some(roots))
+                .map_err(|e| format!("скачивание с GitHub не удалось: {first}; с системными корнями: {e}"))?,
+            None => return Err(format!("скачивание с GitHub не удалось: {first}")),
+        },
+    };
     let reader = resp.into_body().into_reader();
     let gz = flate2::read::GzDecoder::new(reader);
     let mut archive = tar::Archive::new(gz);
@@ -296,9 +393,10 @@ fn download_extract(url: &str, dst: &Path, keep: impl Fn(&str) -> bool) -> Resul
             if let Some(parent) = out.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            let mut buf = Vec::new();
-            entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-            std::fs::write(&out, buf).map_err(|e| e.to_string())?;
+            let mut f = std::fs::File::create(&out)
+                .map_err(|e| format!("запись {}: {e}", out.display()))?;
+            std::io::copy(&mut entry, &mut f)
+                .map_err(|e| format!("запись {}: {e}", out.display()))?;
         }
     }
     Ok(())
@@ -333,6 +431,20 @@ mod tests {
         // Репозитории RHVoice живут на main, master даёт 404 на codeload.
         assert!(voice_url(VOICES[0]).ends_with("/irina-rus/tar.gz/refs/heads/main"));
         assert!(super::RUSSIAN_URL.ends_with("/Russian/tar.gz/refs/heads/main"));
+    }
+
+    #[test]
+    #[ignore = "live download from GitHub"]
+    fn live_download_dasha() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let dir = std::env::temp_dir().join("rhvoice-live-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let v = super::voice_by_setting("dasha");
+        super::download_extract(super::RUSSIAN_URL, &dir.join("languages/Russian"), |_| true).unwrap();
+        super::download_extract(&super::voice_url(v), &dir.join("voices/Dasha-Rus"),
+            |p| p == "voice.info" || p == "voice.params" || p.starts_with("24000/")).unwrap();
+        assert!(dir.join("languages/Russian/language.info").exists());
+        assert!(dir.join("voices/Dasha-Rus/voice.info").exists());
     }
 
     #[test]

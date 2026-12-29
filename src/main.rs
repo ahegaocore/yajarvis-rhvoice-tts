@@ -91,7 +91,7 @@ impl Plugin for RhVoicePlugin {
                 "panel.action" => {
                     let action = params["action"].as_str().unwrap_or("").to_string();
                     let result = tokio::task::spawn_blocking(move || match action.as_str() {
-                        "test" => match engine.ensure_data_blocking()
+                        "test" => match engine.ensure_data_force()
                             .and_then(|_| engine.synth_blocking("Привет, это проверка голоса."))
                         {
                             Ok(pcm) if !pcm.is_empty() =>

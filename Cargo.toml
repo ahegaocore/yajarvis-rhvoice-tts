@@ -1,6 +1,6 @@
 [package]
 name = "rhvoice-tts"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 license = "MIT"
 description = "YaJarvis TTS plugin: local RHVoice Russian voices (20 to choose from, only the selected one is downloaded)"
@@ -9,7 +9,7 @@ description = "YaJarvis TTS plugin: local RHVoice Russian voices (20 to choose f
 jarvis-plugin-sdk = { git = "https://github.com/newfpv/YaJarvis", features = ["process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 serde_json = "1"
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "json"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 tar = { version = "0.4", default-features = false }

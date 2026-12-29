@@ -1,7 +1,7 @@
 {
   "id": "rhvoice-tts",
   "name": "RHVoice TTS",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Локальная озвучка RHVoice для «Своего пайплайна (STT → LLM → TTS)»: 20 русских голосов на выбор (по умолчанию Ирина), синтез на самой колонке, без сети и без ключа. Скачивается только выбранный голос и русский язык при первом запуске; при смене голоса прежний удаляется. Выберите RHVoice TTS на шаге TTS в профиле ассистента.",
   "author": "ahegaocore",
   "homepage": "https://github.com/ahegaocore/yajarvis-rhvoice-tts",
